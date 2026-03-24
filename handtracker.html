@@ -1,0 +1,784 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hand Tracker — Neural Vision</title>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --cyan: #00FFD1;
+    --cyan2: #00BFFF;
+    --magenta: #FF2D78;
+    --yellow: #FFE500;
+    --dark: #030810;
+    --dark2: #070F1A;
+    --dark3: #0D1B2A;
+    --grid: rgba(0,255,209,0.04);
+    --border: rgba(0,255,209,0.15);
+    --text: #B0E8E0;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--dark);
+    color: var(--text);
+    font-family: 'Share Tech Mono', monospace;
+    min-height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* GRID BACKGROUND */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(0,255,209,0.04) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,255,209,0.04) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  /* SCANLINE */
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,0,0,0.08) 2px,
+      rgba(0,0,0,0.08) 4px
+    );
+    pointer-events: none;
+    z-index: 100;
+  }
+
+  /* HEADER */
+  header {
+    position: relative;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 24px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(3,8,16,0.9);
+    flex-shrink: 0;
+  }
+
+  .logo {
+    font-family: 'Orbitron', monospace;
+    font-size: 16px;
+    font-weight: 900;
+    color: var(--cyan);
+    letter-spacing: .1em;
+    text-transform: uppercase;
+  }
+
+  .logo span { color: var(--magenta); }
+
+  .status-bar {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    font-size: 11px;
+    color: var(--cyan);
+    letter-spacing: .06em;
+  }
+
+  .status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--magenta);
+    display: inline-block;
+    margin-right: 6px;
+    animation: pulse 1.2s infinite;
+  }
+
+  .status-dot.active { background: var(--cyan); }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: .3; }
+  }
+
+  .fps-counter { color: var(--yellow); }
+
+  /* MAIN LAYOUT */
+  main {
+    flex: 1;
+    display: flex;
+    gap: 0;
+    position: relative;
+    z-index: 1;
+    overflow: hidden;
+  }
+
+  /* VIDEO + CANVAS */
+  .cam-wrap {
+    flex: 1;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  #video {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+    opacity: 0.85;
+  }
+
+  #canvas {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    transform: scaleX(-1);
+  }
+
+  /* CORNER BRACKETS */
+  .cam-wrap::before, .cam-wrap::after,
+  .corner-br, .corner-bl {
+    content: '';
+    position: absolute;
+    width: 28px;
+    height: 28px;
+    z-index: 5;
+  }
+
+  .cam-wrap::before {
+    top: 16px; left: 16px;
+    border-top: 2px solid var(--cyan);
+    border-left: 2px solid var(--cyan);
+  }
+
+  .cam-wrap::after {
+    top: 16px; right: 16px;
+    border-top: 2px solid var(--cyan);
+    border-right: 2px solid var(--cyan);
+  }
+
+  .corner-br {
+    bottom: 16px; right: 16px;
+    border-bottom: 2px solid var(--cyan);
+    border-right: 2px solid var(--cyan);
+  }
+
+  .corner-bl {
+    bottom: 16px; left: 16px;
+    border-bottom: 2px solid var(--cyan);
+    border-left: 2px solid var(--cyan);
+  }
+
+  /* OVERLAY: no cam */
+  #overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    z-index: 10;
+    background: rgba(3,8,16,0.85);
+  }
+
+  #overlay .ov-icon {
+    font-size: 48px;
+    color: var(--cyan);
+    font-family: 'Orbitron', monospace;
+    font-weight: 900;
+    letter-spacing: .05em;
+  }
+
+  #overlay .ov-label {
+    font-size: 13px;
+    color: var(--text);
+    letter-spacing: .1em;
+    text-align: center;
+    max-width: 280px;
+    line-height: 1.6;
+  }
+
+  #start-btn {
+    margin-top: 8px;
+    background: none;
+    border: 1px solid var(--cyan);
+    color: var(--cyan);
+    font-family: 'Orbitron', monospace;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: .12em;
+    padding: 10px 28px;
+    cursor: pointer;
+    text-transform: uppercase;
+    transition: all .2s;
+  }
+
+  #start-btn:hover {
+    background: var(--cyan);
+    color: var(--dark);
+  }
+
+  /* SIDE PANEL */
+  .panel {
+    width: 240px;
+    flex-shrink: 0;
+    background: rgba(7,15,26,0.95);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+
+  .panel::-webkit-scrollbar { display: none; }
+
+  .panel-section {
+    padding: 16px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .panel-title {
+    font-family: 'Orbitron', monospace;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: .18em;
+    color: var(--cyan);
+    text-transform: uppercase;
+    margin-bottom: 12px;
+    opacity: .7;
+  }
+
+  /* GESTURE DISPLAY */
+  .gesture-box {
+    background: rgba(0,255,209,0.05);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 12px;
+    text-align: center;
+    margin-bottom: 10px;
+  }
+
+  .gesture-name {
+    font-family: 'Orbitron', monospace;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--cyan);
+    letter-spacing: .06em;
+    min-height: 22px;
+    transition: color .2s;
+  }
+
+  .gesture-name.detected { color: var(--yellow); }
+
+  .gesture-conf {
+    font-size: 11px;
+    color: var(--text);
+    margin-top: 4px;
+    opacity: .6;
+  }
+
+  /* LANDMARK COUNT */
+  .stat-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+    color: var(--text);
+    padding: 4px 0;
+    border-bottom: 1px solid rgba(0,255,209,0.06);
+  }
+
+  .stat-row:last-child { border-bottom: none; }
+  .stat-row .sv { color: var(--cyan); font-weight: 500; }
+
+  /* FINGER BAR */
+  .finger-bars { display: flex; flex-direction: column; gap: 6px; }
+
+  .fbar-row { display: flex; align-items: center; gap: 8px; font-size: 11px; }
+  .fbar-label { width: 56px; color: var(--text); opacity: .7; }
+  .fbar-track { flex: 1; height: 4px; background: rgba(0,255,209,0.1); border-radius: 2px; }
+  .fbar-fill { height: 100%; border-radius: 2px; background: var(--cyan); transition: width .2s; }
+  .fbar-fill.extended { background: var(--yellow); }
+  .fbar-state { width: 24px; font-size: 10px; text-align: right; }
+  .fbar-state.up { color: var(--yellow); }
+  .fbar-state.down { color: rgba(0,255,209,0.3); }
+
+  /* HAND COORDS */
+  .coord-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+  .coord-card {
+    background: rgba(0,255,209,0.04);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 6px;
+    text-align: center;
+  }
+  .coord-card .cl { font-size: 9px; opacity: .5; margin-bottom: 2px; }
+  .coord-card .cv { font-size: 13px; color: var(--cyan); }
+
+  /* GESTURE LOG */
+  .log-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 120px;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  .log-list::-webkit-scrollbar { display: none; }
+
+  .log-item {
+    font-size: 10px;
+    display: flex;
+    justify-content: space-between;
+    padding: 3px 6px;
+    background: rgba(0,255,209,0.04);
+    border-radius: 2px;
+    animation: fadeIn .3s ease;
+  }
+  .log-item .li-name { color: var(--yellow); }
+  .log-item .li-time { color: var(--text); opacity: .4; }
+
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateX(-8px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+
+  /* LOADING */
+  #loading {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    background: rgba(3,8,16,0.95);
+    z-index: 20;
+  }
+
+  #loading .ld-title {
+    font-family: 'Orbitron', monospace;
+    font-size: 13px;
+    color: var(--cyan);
+    letter-spacing: .1em;
+  }
+
+  .ld-bar-wrap { width: 180px; height: 3px; background: rgba(0,255,209,.15); border-radius: 2px; }
+  .ld-bar { height: 100%; background: var(--cyan); border-radius: 2px; animation: ldAnim 1.8s ease-in-out infinite; }
+
+  @keyframes ldAnim {
+    0% { width: 0%; }
+    50% { width: 80%; }
+    100% { width: 100%; }
+  }
+
+  #loading .ld-sub { font-size: 10px; color: var(--text); opacity: .5; letter-spacing: .08em; }
+
+  /* EFFECTS TOGGLE */
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--text);
+    padding: 5px 0;
+  }
+
+  .toggle {
+    width: 32px;
+    height: 16px;
+    background: rgba(0,255,209,0.1);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    cursor: pointer;
+    position: relative;
+    transition: background .2s;
+    flex-shrink: 0;
+  }
+
+  .toggle.on { background: rgba(0,255,209,0.3); border-color: var(--cyan); }
+
+  .toggle::after {
+    content: '';
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--text);
+    top: 2px;
+    left: 2px;
+    transition: transform .2s, background .2s;
+  }
+
+  .toggle.on::after { transform: translateX(16px); background: var(--cyan); }
+
+  @media (max-width: 600px) {
+    .panel { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">Neural<span>Hand</span></div>
+  <div class="status-bar">
+    <span><span class="status-dot" id="cam-dot"></span><span id="cam-status">CAM OFFLINE</span></span>
+    <span><span class="status-dot" id="model-dot"></span><span id="model-status">MODEL LOADING</span></span>
+    <span class="fps-counter" id="fps-display">-- FPS</span>
+  </div>
+</header>
+
+<main>
+  <div class="cam-wrap" id="cam-wrap">
+    <video id="video" autoplay muted playsinline></video>
+    <canvas id="canvas"></canvas>
+    <div class="corner-br"></div>
+    <div class="corner-bl"></div>
+
+    <div id="overlay">
+      <div class="ov-icon">[ HAND ]</div>
+      <div class="ov-label">Real-time hand landmark tracking using MediaPipe Hands neural network</div>
+      <button id="start-btn" onclick="startCamera()">INITIALISE CAMERA</button>
+    </div>
+
+    <div id="loading" style="display:none">
+      <div class="ld-title">LOADING NEURAL MODEL</div>
+      <div class="ld-bar-wrap"><div class="ld-bar"></div></div>
+      <div class="ld-sub">mediapipe hands — 21 landmarks</div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-section">
+      <div class="panel-title">Gesture detected</div>
+      <div class="gesture-box">
+        <div class="gesture-name" id="gesture-name">—</div>
+        <div class="gesture-conf" id="gesture-conf">no hand detected</div>
+      </div>
+      <div class="stat-row"><span>Hands visible</span><span class="sv" id="hand-count">0</span></div>
+      <div class="stat-row"><span>Landmarks</span><span class="sv" id="lm-count">0</span></div>
+      <div class="stat-row"><span>Handedness</span><span class="sv" id="handedness">—</span></div>
+    </div>
+
+    <div class="panel-section">
+      <div class="panel-title">Finger states</div>
+      <div class="finger-bars" id="finger-bars">
+        <div class="fbar-row"><span class="fbar-label">Thumb</span><div class="fbar-track"><div class="fbar-fill" id="f0" style="width:0%"></div></div><span class="fbar-state down" id="fs0">—</span></div>
+        <div class="fbar-row"><span class="fbar-label">Index</span><div class="fbar-track"><div class="fbar-fill" id="f1" style="width:0%"></div></div><span class="fbar-state down" id="fs1">—</span></div>
+        <div class="fbar-row"><span class="fbar-label">Middle</span><div class="fbar-track"><div class="fbar-fill" id="f2" style="width:0%"></div></div><span class="fbar-state down" id="fs2">—</span></div>
+        <div class="fbar-row"><span class="fbar-label">Ring</span><div class="fbar-track"><div class="fbar-fill" id="f3" style="width:0%"></div></div><span class="fbar-state down" id="fs3">—</span></div>
+        <div class="fbar-row"><span class="fbar-label">Pinky</span><div class="fbar-track"><div class="fbar-fill" id="f4" style="width:0%"></div></div><span class="fbar-state down" id="fs4">—</span></div>
+      </div>
+    </div>
+
+    <div class="panel-section">
+      <div class="panel-title">Wrist position</div>
+      <div class="coord-grid">
+        <div class="coord-card"><div class="cl">X</div><div class="cv" id="coord-x">—</div></div>
+        <div class="coord-card"><div class="cl">Y</div><div class="cv" id="coord-y">—</div></div>
+        <div class="coord-card"><div class="cl">Z</div><div class="cv" id="coord-z">—</div></div>
+      </div>
+    </div>
+
+    <div class="panel-section">
+      <div class="panel-title">Render options</div>
+      <div class="toggle-row"><span>Skeleton</span><div class="toggle on" id="t-skeleton" onclick="toggleOpt('skeleton')"></div></div>
+      <div class="toggle-row"><span>Landmark dots</span><div class="toggle on" id="t-dots" onclick="toggleOpt('dots')"></div></div>
+      <div class="toggle-row"><span>Fingertip glow</span><div class="toggle on" id="t-glow" onclick="toggleOpt('glow')"></div></div>
+      <div class="toggle-row"><span>Trail effect</span><div class="toggle" id="t-trail" onclick="toggleOpt('trail')"></div></div>
+      <div class="toggle-row"><span>Labels</span><div class="toggle" id="t-labels" onclick="toggleOpt('labels')"></div></div>
+    </div>
+
+    <div class="panel-section" style="flex:1">
+      <div class="panel-title">Gesture log</div>
+      <div class="log-list" id="log-list"></div>
+    </div>
+  </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+<script>
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+let hands = null;
+let camInstance = null;
+let lastTime = performance.now();
+let frameCount = 0;
+let lastGesture = '';
+let gestureLog = [];
+let trailPoints = [];
+
+const opts = { skeleton: true, dots: true, glow: true, trail: false, labels: false };
+
+function toggleOpt(key) {
+  opts[key] = !opts[key];
+  const el = document.getElementById('t-' + key);
+  el.classList.toggle('on', opts[key]);
+}
+
+const CONNECTIONS = [
+  [0,1],[1,2],[2,3],[3,4],
+  [0,5],[5,6],[6,7],[7,8],
+  [5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],
+  [13,17],[0,17],[17,18],[18,19],[19,20]
+];
+
+const FINGER_NAMES = ['Thumb','Index','Middle','Ring','Pinky'];
+const FINGER_TIPS = [4, 8, 12, 16, 20];
+const FINGER_MIDS = [2, 6, 10, 14, 18];
+
+function isFingerExtended(lm, finger) {
+  if (finger === 0) {
+    return lm[4].x < lm[3].x;
+  }
+  const tip = FINGER_TIPS[finger];
+  const mid = FINGER_MIDS[finger];
+  return lm[tip].y < lm[mid].y;
+}
+
+function detectGesture(lm) {
+  const ext = [0,1,2,3,4].map(i => isFingerExtended(lm, i));
+  const count = ext.filter(Boolean).length;
+
+  if (ext.every(Boolean)) return 'OPEN HAND';
+  if (!ext[0] && !ext[1] && !ext[2] && !ext[3] && !ext[4]) return 'FIST';
+  if (!ext[0] && ext[1] && !ext[2] && !ext[3] && !ext[4]) return 'POINTING';
+  if (!ext[0] && ext[1] && ext[2] && !ext[3] && !ext[4]) return 'PEACE';
+  if (ext[0] && ext[1] && !ext[2] && !ext[3] && !ext[4]) return 'GUN';
+  if (ext[0] && !ext[1] && !ext[2] && !ext[3] && ext[4]) return 'SHAKA';
+  if (!ext[0] && ext[1] && ext[2] && ext[3] && ext[4]) return 'FOUR';
+  if (ext[0] && ext[1] && ext[2] && ext[3] && !ext[4]) return 'FOUR ALT';
+  if (!ext[0] && !ext[1] && !ext[2] && !ext[3] && ext[4]) return 'PINKY UP';
+  if (ext[0] && !ext[1] && !ext[2] && !ext[3] && !ext[4]) return 'THUMBS UP';
+  if (count === 3) return 'THREE';
+  return 'CUSTOM';
+}
+
+function drawHand(lms, w, h) {
+  const px = (lm) => ({ x: lm.x * w, y: lm.y * h });
+
+  if (opts.trail) {
+    const wrist = px(lms[0]);
+    trailPoints.push({ x: wrist.x, y: wrist.y, t: Date.now() });
+    trailPoints = trailPoints.filter(p => Date.now() - p.t < 800);
+    for (let i = 1; i < trailPoints.length; i++) {
+      const a = trailPoints[i-1];
+      const b = trailPoints[i];
+      const alpha = (i / trailPoints.length) * 0.5;
+      ctx.beginPath();
+      ctx.strokeStyle = `rgba(0,255,209,${alpha})`;
+      ctx.lineWidth = 1.5;
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+  }
+
+  if (opts.skeleton) {
+    CONNECTIONS.forEach(([a, b]) => {
+      const pa = px(lms[a]);
+      const pb = px(lms[b]);
+      ctx.beginPath();
+      ctx.strokeStyle = 'rgba(0,255,209,0.6)';
+      ctx.lineWidth = 1.5;
+      ctx.shadowBlur = 4;
+      ctx.shadowColor = 'rgba(0,255,209,0.4)';
+      ctx.moveTo(pa.x, pa.y);
+      ctx.lineTo(pb.x, pb.y);
+      ctx.stroke();
+    });
+    ctx.shadowBlur = 0;
+  }
+
+  lms.forEach((lm, i) => {
+    const p = px(lm);
+    const isTip = FINGER_TIPS.includes(i);
+    const isWrist = i === 0;
+
+    if (opts.glow && isTip) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 10, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,229,0,0.08)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 5, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,229,0,0.2)';
+      ctx.fill();
+    }
+
+    if (opts.dots) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, isTip ? 5 : isWrist ? 6 : 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = isTip ? '#FFE500' : isWrist ? '#FF2D78' : '#00FFD1';
+      ctx.shadowBlur = isTip ? 8 : 4;
+      ctx.shadowColor = isTip ? '#FFE500' : '#00FFD1';
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+
+    if (opts.labels && [0,4,8,12,16,20].includes(i)) {
+      ctx.font = '9px Share Tech Mono';
+      ctx.fillStyle = 'rgba(0,255,209,0.7)';
+      ctx.fillText(i, p.x + 7, p.y - 5);
+    }
+  });
+}
+
+function updatePanel(results) {
+  const hands_detected = results.multiHandLandmarks ? results.multiHandLandmarks.length : 0;
+
+  document.getElementById('hand-count').textContent = hands_detected;
+  document.getElementById('lm-count').textContent = hands_detected * 21;
+
+  if (results.multiHandedness && results.multiHandedness.length > 0) {
+    document.getElementById('handedness').textContent = results.multiHandedness[0].label.toUpperCase();
+  } else {
+    document.getElementById('handedness').textContent = '—';
+  }
+
+  if (hands_detected > 0 && results.multiHandLandmarks[0]) {
+    const lm = results.multiHandLandmarks[0];
+    const wrist = lm[0];
+
+    document.getElementById('coord-x').textContent = wrist.x.toFixed(2);
+    document.getElementById('coord-y').textContent = wrist.y.toFixed(2);
+    document.getElementById('coord-z').textContent = wrist.z.toFixed(2);
+
+    const ext = [0,1,2,3,4].map(i => isFingerExtended(lm, i));
+    ext.forEach((e, i) => {
+      const fill = document.getElementById('f' + i);
+      const state = document.getElementById('fs' + i);
+      fill.style.width = e ? '100%' : '15%';
+      fill.className = 'fbar-fill' + (e ? ' extended' : '');
+      state.textContent = e ? 'UP' : 'DN';
+      state.className = 'fbar-state ' + (e ? 'up' : 'down');
+    });
+
+    const gesture = detectGesture(lm);
+    const gEl = document.getElementById('gesture-name');
+    gEl.textContent = gesture;
+    gEl.className = 'gesture-name detected';
+    document.getElementById('gesture-conf').textContent = 'hand detected — ' + ext.filter(Boolean).length + '/5 fingers';
+
+    if (gesture !== lastGesture) {
+      lastGesture = gesture;
+      const now = new Date();
+      const timeStr = now.getHours().toString().padStart(2,'0') + ':' + now.getMinutes().toString().padStart(2,'0') + ':' + now.getSeconds().toString().padStart(2,'0');
+      gestureLog.unshift({ name: gesture, time: timeStr });
+      if (gestureLog.length > 20) gestureLog.pop();
+      const logEl = document.getElementById('log-list');
+      logEl.innerHTML = gestureLog.map(g =>
+        `<div class="log-item"><span class="li-name">${g.name}</span><span class="li-time">${g.time}</span></div>`
+      ).join('');
+    }
+  } else {
+    document.getElementById('gesture-name').textContent = '—';
+    document.getElementById('gesture-name').className = 'gesture-name';
+    document.getElementById('gesture-conf').textContent = 'no hand detected';
+    document.getElementById('coord-x').textContent = '—';
+    document.getElementById('coord-y').textContent = '—';
+    document.getElementById('coord-z').textContent = '—';
+    [0,1,2,3,4].forEach(i => {
+      document.getElementById('f' + i).style.width = '0%';
+      document.getElementById('fs' + i).textContent = '—';
+    });
+  }
+}
+
+function onResults(results) {
+  canvas.width = video.videoWidth || canvas.offsetWidth;
+  canvas.height = video.videoHeight || canvas.offsetHeight;
+  const w = canvas.width, h = canvas.height;
+
+  ctx.clearRect(0, 0, w, h);
+
+  if (results.multiHandLandmarks) {
+    results.multiHandLandmarks.forEach(lm => drawHand(lm, w, h));
+  }
+
+  updatePanel(results);
+
+  frameCount++;
+  const now = performance.now();
+  if (now - lastTime >= 1000) {
+    document.getElementById('fps-display').textContent = frameCount + ' FPS';
+    frameCount = 0;
+    lastTime = now;
+  }
+}
+
+async function startCamera() {
+  document.getElementById('overlay').style.display = 'none';
+  document.getElementById('loading').style.display = 'flex';
+
+  hands = new Hands({
+    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+  });
+
+  hands.setOptions({
+    maxNumHands: 2,
+    modelComplexity: 1,
+    minDetectionConfidence: 0.7,
+    minTrackingConfidence: 0.6
+  });
+
+  hands.onResults(onResults);
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720, facingMode: 'user' } });
+    video.srcObject = stream;
+    await video.play();
+
+    document.getElementById('cam-dot').classList.add('active');
+    document.getElementById('cam-status').textContent = 'CAM LIVE';
+
+    camInstance = new Camera(video, {
+      onFrame: async () => {
+        await hands.send({ image: video });
+      },
+      width: 1280,
+      height: 720
+    });
+
+    await camInstance.start();
+
+    document.getElementById('model-dot').classList.add('active');
+    document.getElementById('model-status').textContent = 'MODEL READY';
+    document.getElementById('loading').style.display = 'none';
+
+  } catch (err) {
+    document.getElementById('loading').style.display = 'none';
+    document.getElementById('overlay').style.display = 'flex';
+    document.getElementById('overlay').querySelector('.ov-label').textContent = 'Camera access denied. Please allow camera permissions and reload.';
+    console.error(err);
+  }
+}
+
+window.addEventListener('resize', () => {
+  canvas.width = canvas.offsetWidth;
+  canvas.height = canvas.offsetHeight;
+});
+</script>
+</body>
+</html>
